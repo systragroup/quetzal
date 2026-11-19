@@ -1198,7 +1198,9 @@ class TransportModel(optimalmodel.OptimalModel, parkridemodel.ParkRideModel):
         symmetric=False,
         incremental=False,
         clip=np.inf,
+        inf=np.inf,
         engine='polars',
+        verbose=False,
     ):
         """Performs the nested logit : compute the probabilities per segment of the paths in self.los
         after having computed the utilities with function analysis_mode_utility.
