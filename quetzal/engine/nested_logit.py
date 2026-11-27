@@ -344,6 +344,7 @@ def one_block_nested_logit_from_paths_df(
 
     if symmetric:
         mode_utilities = symmetrize_utilities(mode_utilities)
+        mode_utilities = mode_utilities.loc[rank_utilities.index]
 
     mode_utilities = mode_utilities.clip(clip, -clip)
 
@@ -440,6 +441,7 @@ def rank_and_mode_utilities_np(
     phi: dict[str, float],
     inf: float = np.inf,
 ):
+
     n_groups = df['_group'].max() + 1
     n_ranks = df['rank'].max()
 
@@ -484,6 +486,11 @@ def one_block_nested_logit_from_paths_np(
 
     if mode_nests is None:
         mode_nests = {'root': list(set(paths['route_type']))}
+
+    if clip > 0:
+        clip = -clip
+    if inf < 0:
+        inf = -inf
 
     ascending_modes, phi, neighbors = _preparation(mode_nests, phi)
     descending_modes = list(reversed(ascending_modes))
