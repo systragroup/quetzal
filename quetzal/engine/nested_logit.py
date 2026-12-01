@@ -69,15 +69,18 @@ def incremental_nest_probability(delta_utilities: np.ndarray, probabilities: np.
     return new_probabilities
 
 
-def symmetrize_utilities(utilities: dict[str, np.ndarray], group_serie: pd.Series):
-    # utility of an od become (u_od + u_do)/2 unchanged if no return path
+def symmetrize_utilities(utilities: dict[str, np.ndarray], group_serie: pd.Series, inf: float):
+    # utility of an od become (u_od + u_do)/2. inf if no return path (or just ma return path)
     reversed_group = group_serie.swaplevel(0, 1)
     reversed_group.index.names = group_serie.index.names
     indexes = group_serie.to_frame().merge(reversed_group, left_index=True, right_index=True).values
     idx = indexes[:, 0]
     reversed_idx = indexes[:, 1]
     for mode, utility in utilities.items():
-        utilities[mode][idx] = (utility[idx] + utility[reversed_idx]) / 2
+        symetric_utility = (utility[idx] + utility[reversed_idx]) / 2
+        utilities[mode] = np.full(utilities[mode].shape, -inf, dtype=np.float64)
+        utilities[mode][idx] = symetric_utility
+
     return utilities
 
 
@@ -98,12 +101,11 @@ def plot_nests(nests):
         node_color='white',
         alpha=1,
         node_size=1000,
-        arrows=False,
         edge_color='green',
         font_size=15,
         font_weight='normal',
         labels={k: k for k in g.nodes},
-        axes=plot,
+        ax=plot,
     )
     return plot
 
@@ -125,7 +127,7 @@ def nested_logit_from_paths(
     incremental=False,
     ref_paths=None,
     ref_probabilities=None,
-    engine='polars',
+    engine: Literal['polars', 'pandas'] = 'polars',
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     if n_paths_max is None:
         print('rank are random when n_paths_max is None')
@@ -198,7 +200,7 @@ def nested_logit_from_paths(
 
 
 def _preparation(mode_nests: dict[str, list[str]], phi: dict[str, float] | None):
-    g = nx.DiGraph(mode_nests)
+    g = nx.DiGraph(mode_nests)  # type: ignore
     root = [n for n in g.nodes if g.in_degree(n) == 0][0]
     depths = nx.single_source_shortest_path_length(g, root)
 
@@ -206,15 +208,15 @@ def _preparation(mode_nests: dict[str, list[str]], phi: dict[str, float] | None)
         phi = {mode: 1 for mode in g.nodes}
 
     # fill phi_dict if is not complete (make it collapse)
-    def recursive_phi(mode):
+    def recursive_phi(phi, mode: str):
         try:
             return phi[mode]
         except KeyError:
             parent = list(nx.neighbors(g.reverse(), mode))[0]
-            phi[mode] = recursive_phi(parent)
+            phi[mode] = recursive_phi(phi, parent)
             return phi[mode]
 
-    phi = {n: recursive_phi(n) for n in g.nodes}
+    phi = {n: recursive_phi(phi, n) for n in g.nodes}
 
     ascending_modes = []
     for degree in range(max(depths.values()), -1, -1):
@@ -231,10 +233,11 @@ def group_paths(paths: pd.DataFrame, index_cols: list[str], engine='polars'):
     if engine == 'polars':
         pdf = pl.DataFrame(paths[index_cols])
         groups = pdf.select(index_cols).unique(maintain_order=True).with_row_index('_group')
+        groups = groups.with_columns(pl.col('_group').cast(pl.Int32))
         group_serie = groups.to_pandas().set_index(index_cols)['_group']
         paths['_group'] = pdf.join(groups, on=index_cols)['_group'].to_numpy()
     else:
-        paths['_group'] = paths.groupby(index_cols, observed=True, sort=False).ngroup()
+        paths['_group'] = paths.groupby(index_cols, observed=True, sort=False).ngroup().astype(np.int32)
         group_serie = paths.drop_duplicates('_group').set_index(index_cols)['_group']
     return paths, group_serie
 
@@ -243,12 +246,14 @@ def rank_and_mode_utilities(
     df: pd.DataFrame,
     ascending_modes: list[str],
     phi: dict[str, float],
+    n_groups: int | None = None,
     inf: float = np.inf,
 ):
+    if n_groups is None:  # for incremental. may have less groups so we specify it.
+        n_groups = df['_group'].max() + 1
+        assert n_groups is not None
 
-    n_groups = df['_group'].max() + 1
     n_ranks = df['rank'].max()
-
     inf_arr = np.full((n_groups, 1), -inf, dtype=np.float64)
 
     rank_utilities_dict = {}
@@ -283,11 +288,18 @@ def propagate_mode_utility(
     return mode_utilities
 
 
+def get_delta_mode_utilities(mode_utilities: dict[str, np.ndarray], ref_mode_utilities: dict[str, np.ndarray]):
+    for mode, utility in mode_utilities.items():  # Delta utilitie
+        delta_utilities = utility - ref_mode_utilities[mode]
+        delta_utilities[np.isnan(delta_utilities)] = 0
+        mode_utilities[mode] = delta_utilities
+    return mode_utilities
+
+
 def propagate_mode_utility_incremental(
     mode_utilities: dict[str, np.ndarray],
     ascending_modes: list[str],
     neighbors: dict,
-    phi: dict[str, float],
     ref_probs: pd.DataFrame,
     verbose: bool,
 ):
@@ -295,7 +307,7 @@ def propagate_mode_utility_incremental(
     for mode in ascending_modes:
         children = neighbors.get(mode, [])
         if len(children):
-            print('mode utilities', children, phi[mode], '->', mode) if verbose else None
+            print('mode utilities', children, '->', mode) if verbose else None
             utilities = np.hstack([mode_utilities[ch] for ch in children])
             mode_utilities[mode] = incremental_nest_utility(utilities, ref_probs[children].to_numpy())
     return mode_utilities
@@ -328,7 +340,6 @@ def mode_probability_incremental(
     mode_utilities: dict[str, np.ndarray],
     descending_modes: list[str],
     neighbors: dict,
-    phi: dict[str, float],
     ref_probs: pd.DataFrame,
     verbose: bool,
 ):
@@ -337,7 +348,7 @@ def mode_probability_incremental(
     for mode in descending_modes:
         children = neighbors.get(mode, [])
         if len(children):
-            print('mode probabilities', mode, phi[mode], '->', children) if verbose else None
+            print('mode probabilities', mode, '->', children) if verbose else None
             utilities = np.hstack([mode_utilities[ch] for ch in children if ch in mode_utilities])
             partial = incremental_nest_probability(utilities, ref_probs[children].to_numpy())
             probabilities = mode_probabilities[mode] * partial
@@ -364,6 +375,41 @@ def rank_probability(
     return rank_probabilities
 
 
+def merge_probabilities_to_path(
+    paths: pd.DataFrame, rank_probabilities: dict[str, np.ndarray], mode_probabilities: dict[str, np.ndarray]
+):
+    route_types = list(paths['route_type'].unique())
+    route_types_dict = {mode: np.int32(i) for i, mode in enumerate(route_types)}
+    paths['_mode'] = paths['route_type'].map(route_types_dict).astype(int)
+    paths['_rank'] = paths['rank'].to_numpy() - 1  # rank index (rank start at 1. index at 0)
+    # merge rank_probabilities
+    paths['assignment_share'] = 0
+    for mode, rank_probs in rank_probabilities.items():
+        mask = paths['route_type'] == mode
+        _rows = paths.loc[mask, '_group'].to_numpy()
+        _cols = paths.loc[mask, '_rank'].to_numpy()
+        paths.loc[mask, 'assignment_share'] = rank_probs[_rows, _cols]
+    # merge mode_probabilities
+    paths['modal_split_share'] = 0
+    stacked_probabilities = np.stack([mode_probabilities[mode] for mode in route_types_dict])
+    _rows = paths['_mode'].to_numpy()
+    _cols = paths['_group'].to_numpy()
+    paths['modal_split_share'] = stacked_probabilities[_rows, _cols]
+
+    #  tot probabily
+    paths['probability'] = paths['assignment_share'] * paths['modal_split_share']
+    paths = paths.drop(columns=['_mode', '_rank', 'assignment_share', 'modal_split_share'])
+    return paths
+
+
+def _to_df(group_serie: pd.Series, mat_dict: dict[str, np.ndarray], modes: list[str]):
+    df = group_serie.index.to_frame(index=False)
+    order = group_serie.to_numpy()
+    for mode in modes:
+        df[mode] = mat_dict[mode][order]
+    return df
+
+
 def one_block_nested_logit_from_paths(
     paths: pd.DataFrame,
     od_cols=['origin', 'destination'],
@@ -374,8 +420,8 @@ def one_block_nested_logit_from_paths(
     n_paths_max: int | None = None,
     return_od_tables: bool = True,
     symmetric: bool = False,
-    clip: float = -np.inf,
-    inf=np.inf,
+    clip: float = np.inf,
+    inf: float = np.inf,
     incremental: bool = False,
     ref_paths: pd.DataFrame | None = None,
     ref_probabilities: pd.DataFrame | None = None,
@@ -387,11 +433,9 @@ def one_block_nested_logit_from_paths(
 
     if mode_nests is None:
         mode_nests = {'root': list(set(paths['route_type']))}
-
-    if clip > 0:
-        clip = -clip
-    if inf < 0:
-        inf = -inf
+    # must be positive
+    clip = abs(clip)
+    inf = abs(inf)
 
     ascending_modes, phi, neighbors = _preparation(mode_nests, phi)
     descending_modes = list(reversed(ascending_modes))
@@ -409,82 +453,50 @@ def one_block_nested_logit_from_paths(
         assert ref_probabilities is not None
         assert ref_paths is not None
 
-        ref_probs = ref_probabilities.merge(group_serie, on=index_cols, how='left')
+        ref_probs = ref_probabilities.merge(group_serie, on=index_cols, how='right')
+        ref_probs[ascending_modes] = ref_probs[ascending_modes].fillna(0)  # 0 prob for missing ref_probs
         ref_probs = ref_probs.sort_values('_group')
 
-        ref_paths = rank_and_filter_paths(ref_paths, index_cols=index_cols, n_paths_max=n_paths_max)
-        ref_paths = ref_paths.merge(group_serie, on=index_cols, how='left')  # add _group
-
-        _, ref_mode_utilities = rank_and_mode_utilities(ref_paths, ascending_modes, phi, inf=inf)
-
-        for mode, utility in mode_utilities.items():  # Delta utilitie
-            delta_utilities = utility - ref_mode_utilities[mode]
-            delta_utilities[np.isnan(delta_utilities)] = 0
-            mode_utilities[mode] = delta_utilities
+        _ref_paths = rank_and_filter_paths(ref_paths, index_cols=index_cols, n_paths_max=n_paths_max)
+        _ref_paths = _ref_paths.merge(group_serie, on=index_cols, how='left')  # add _group
+        n_groups = paths['_group'].max() + 1  # may have less group in refs. make sure we have same number this way.
+        _, ref_mode_utilities = rank_and_mode_utilities(_ref_paths, ascending_modes, phi, n_groups=n_groups, inf=inf)
+        # Delta utilitie
+        mode_utilities = get_delta_mode_utilities(mode_utilities, ref_mode_utilities)
 
     if symmetric:
-        mode_utilities = symmetrize_utilities(mode_utilities, group_serie)
+        mode_utilities = symmetrize_utilities(mode_utilities, group_serie, inf)
 
     for key, utility in mode_utilities.items():
-        mode_utilities[key] = utility.clip(clip, -clip)
-    #
+        mode_utilities[key] = utility.clip(-clip, clip)
+
     # propagate utilities to higher modes (bottom -> up) (leaf => root)
-    #
     if incremental:
         assert ref_probs is not None
         mode_utilities = propagate_mode_utility_incremental(
-            mode_utilities, ascending_modes, neighbors, phi, ref_probs, verbose
+            mode_utilities, ascending_modes, neighbors, ref_probs, verbose
         )
     else:
         mode_utilities = propagate_mode_utility(mode_utilities, ascending_modes, neighbors, phi, verbose)
-    #
-    #  propagate probabilities
-    #
+
+    #  propagate probabilities (up -> bottom) (root => leaf)
     if incremental:
         assert ref_probs is not None
         mode_probabilities = mode_probability_incremental(
-            mode_utilities, descending_modes, neighbors, phi, ref_probs, verbose
+            mode_utilities, descending_modes, neighbors, ref_probs, verbose
         )
     else:
         mode_probabilities = mode_probability(mode_utilities, descending_modes, neighbors, phi, verbose)
 
     rank_probabilities = rank_probability(rank_utilities, phi, decimals, verbose)
+    # TODO if decimals? we could apply the decimal here, on both rank and mode probabilities
 
-    #
     # compute paths probability and merge back on path
-    #
-    route_types = list(paths['route_type'].unique())
-    route_types_dict = {mode: np.int32(i) for i, mode in enumerate(route_types)}
-    paths['_mode'] = paths['route_type'].map(route_types_dict).astype(int)
-    paths['_rank'] = paths['rank'] - 1
-
-    paths['assignment_share'] = 0
-    for mode, rank_probs in rank_probabilities.items():
-        mask = paths['route_type'] == mode
-        _rows = paths.loc[mask, '_group'].to_numpy()
-        _cols = paths.loc[mask, '_rank'].to_numpy()
-        paths.loc[mask, 'assignment_share'] = rank_probs[_rows, _cols]
-
-    paths['modal_split_share'] = 0
-    stacked_probabilities = np.stack([mode_probabilities[mode] for mode in route_types_dict])
-    _rows = paths['_mode'].to_numpy()
-    _cols = paths['_group'].to_numpy()
-    paths['modal_split_share'] = stacked_probabilities[_rows, _cols]
-
-    paths['probability'] = paths['assignment_share'] * paths['modal_split_share']
-    paths = paths.drop(columns=['_group', '_mode', '_rank', 'assignment_share', 'modal_split_share'])
-
+    paths = merge_probabilities_to_path(paths, rank_probabilities, mode_probabilities)
+    paths = paths.drop(columns=['_group'])
     if return_od_tables:
         utility_df = _to_df(group_serie, mode_utilities, descending_modes)
         probability_df = _to_df(group_serie, mode_probabilities, descending_modes)
         return paths, utility_df, probability_df
     else:
         return paths, pd.DataFrame(), pd.DataFrame()
-
-
-def _to_df(group_serie: pd.Series, mat_dict: dict[str, np.ndarray], modes: list[str]):
-    df = group_serie.index.to_frame(index=False)
-    order = group_serie.to_numpy()
-    for mode in modes:
-        df[mode] = mat_dict[mode][order]
-    return df
