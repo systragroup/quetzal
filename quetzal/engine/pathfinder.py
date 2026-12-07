@@ -343,7 +343,7 @@ class PublicPathFinder:
         self.broken_route_paths = pd.DataFrame()
         if broken_routes:
             self.find_broken_combination_paths(
-                column='route_id',
+                column=route_column,
                 cutoff=cutoff,
                 build_shortcuts=False,
                 prune=False,
