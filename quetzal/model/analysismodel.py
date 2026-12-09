@@ -132,7 +132,7 @@ class AnalysisModel(summarymodel.SummaryModel):
             self.agg._build_pivot_stack_matrix(constrained_links, linprog_kwargs, **kwargs)
             self._disaggregate()
 
-    def analysis_pt_route_type(self, hierarchy):
+    def analysis_pt_route_type(self, hierarchy, fast=False):
         """Builds 'route_type' in pt_los based on 'route_types' and hierarchy.
         Each path in pt_los has an attribute route_types which regroups all the modes used in the path.
         This functions builds the 'route_type' which is the principal mode of the path based on the hierarchy of modes.
@@ -156,14 +156,14 @@ class AnalysisModel(summarymodel.SummaryModel):
             return hierarchy[-1]
 
         route_type_dict = self.links['route_type'].to_dict()
-        if 'link_path' in self.pt_los.columns:
-            self.pt_los['route_types'] = self.pt_los['link_path'].apply(
-                lambda p: tuple(sorted({route_type_dict[l] for l in p}))
-            )
-        elif '_link_path' in self.pt_los.columns:  # fast method (paths are int)
+        if fast:
             int_route_type_dict = {self.node_index[k]: v for k, v in route_type_dict.items()}
             self.pt_los['route_types'] = self.pt_los['_link_path'].apply(
                 lambda p: tuple(sorted({int_route_type_dict[l] for l in p}))
+            )
+        else:
+            self.pt_los['route_types'] = self.pt_los['link_path'].apply(
+                lambda p: tuple(sorted({route_type_dict[l] for l in p}))
             )
 
         self.pt_los['route_type'] = self.pt_los['route_types'].apply(_higher_route_type)
