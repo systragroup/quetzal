@@ -3,7 +3,6 @@ import polars as pl
 import numpy as np
 from syspy.spatial.geometries import line_list_to_polyline
 from itertools import chain
-from typing import Optional
 
 
 def find_common_sets(links: pd.DataFrame) -> list[frozenset]:
@@ -206,7 +205,7 @@ def create_common_links(
     common_links = common_trips[['a', 'b', 'trip_id', 'link_sequence', 'index_list']]
     common_links = common_links.explode('index_list')
 
-    common_links['to_sum'] = range(0, len(common_links))
+    common_links['to_sum'] = range(len(common_links))
     common_links = common_links.explode('index_list')
 
     # merge all links to agg
@@ -256,7 +255,7 @@ def distribute_commons_on_links(
     first_cols=['boardings'],
     last_cols=['alightings'],
     keep_common=False,
-    secondary_weight: Optional[str] = None,
+    secondary_weight: str | None = None,
 ):
     """
     distribute volumes, boardings, alightings from common to normal links.
