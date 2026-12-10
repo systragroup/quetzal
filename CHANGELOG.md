@@ -1,9 +1,16 @@
+## [3.13.1] (2026-12-10)
+## Changes 
+ * fast pt paths analysis methods
+    * rename node_index to vertex_index and index_node to index_vertex 
+    * rename to_skip to omitted in analysis_pt_los()
+
 ## [3.13.0] (2026-12-10)
 ## Optimization
   * Faster pt paths analysis methods.
     * create _paths, _boardings etc (starting with _) as list of int. sm.index_node can be use to decode back to str.
       this new method uses less memory and is approx 5x faster. usefull when evaluating stuff on dense los.
       NOTE: not all function will support this at the moment. you can also recreate the normal paths (path of str) with self.analysis_reindex_pt_los_path(new_cols=[]). You can also provide them directly in analysis_pt_los(to_reindex=[]).
+      NOTE2: nlegs are not created by this function. but they are just path[0:2] and path[-2:]
     * analysis_pt_los(fast=True) 4x faster
     * analysis_pt_time(fast=True) 2x faster
     * analysis_pt_route_type(fast=True) 2x faster

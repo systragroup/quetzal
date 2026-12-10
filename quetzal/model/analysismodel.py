@@ -142,7 +142,8 @@ class AnalysisModel(summarymodel.SummaryModel):
         hierarchy : list
             Hierarchy of the modes found in the route_types. Ex : ['car','rail', 'subway', 'tram', 'bus', 'walk']
             means that when a path uses rail, tram and walk, the route_type will be defined as 'rail' which has the higher hierarchy.
-
+        fast:
+            if analysis_pt_los(fast=True) was used. perform the computation on the int paths (faster)
         Returns
         -------
         self.pt_los
@@ -157,7 +158,7 @@ class AnalysisModel(summarymodel.SummaryModel):
 
         route_type_dict = self.links['route_type'].to_dict()
         if fast:
-            int_route_type_dict = {self.node_index[k]: v for k, v in route_type_dict.items()}
+            int_route_type_dict = {self.vertex_index[k]: v for k, v in route_type_dict.items()}
             self.pt_los['route_types'] = self.pt_los['_link_path'].apply(
                 lambda p: tuple(sorted({int_route_type_dict[l] for l in p}))
             )
@@ -198,12 +199,68 @@ class AnalysisModel(summarymodel.SummaryModel):
         los['ntlegs'] = los['path'].apply(path_to_ntlegs)
         self.car_los = los
 
-    def analysis_pt_los(self, walk_on_road=False, fast=False, to_skip=[], to_reindex=[]):
+    def analysis_pt_los(
+        self,
+        walk_on_road: bool = False,
+        fast: bool = False,
+        omitted: list[str] | None = None,
+        to_reindex: list[str] | None = None,
+    ):
+        """
+        from pt_los['path'] build subpath columns such as boardings nodes, link_path, etc.
+
+
+        walk_on_road:
+            if walk on road.
+        fast:
+            if False: build with normal network indexes (str)
+            if True: build with int indexes. paths will start with a underscore to flag the indexing method ('_boardings' instead of 'boardings').
+                    This will also ensure that subsequent method will fail if they dont support this indexing method.
+
+
+        omitted:
+            if fast=True, will not build the provided columns (ex: omitted=['footpaths', 'node_path'])
+        to_reindex
+            if fast=True, will create the provided column with normal str indexes (ex: to_reindex=['boardings'], will return 'boardings' and '_boardings')
+        return
+            if fast=False,
+                pt_los with columns
+                    ['boardings',
+                    'alightings',
+                    'node_path',
+                    'link_path',
+                    'footpaths',
+                    'ntlegs',
+                    'transfers',
+                    'boarding_links',
+                    'alighting_links',
+                    'all_walk',
+                    'ntransfers']
+            if fast=True
+                pt_los with columns
+                    ['_path',
+                    '_boardings',
+                    '_alightings',
+                    '_node_path',
+                    '_link_path',
+                    '_footpaths',
+                    '_transfers',
+                    '_boarding_links',
+                    '_alighting_links',
+                    '_all_walk',
+                    '_ntransfers']
+                self.vertex_index: dict[node,int]
+                self.index_vertex: dict[int:node]
+
+        """
+        to_reindex = [] if to_reindex is None else to_reindex
+        omitted = [] if omitted is None else omitted
+
         analysis_nodes = pd.concat([self.nodes, self.road_nodes]) if walk_on_road else self.nodes
         if fast:  # fast method. return paths as lsit of int
             vertex_sets = {*analysis_nodes.index, *self.links.index, *self.zones.index}
-            self.index_node = {i: k for i, k in enumerate(vertex_sets)}
-            self.node_index = {v: k for k, v in self.index_node.items()}
+            self.index_vertex = {i: k for i, k in enumerate(vertex_sets)}
+            self.vertex_index = {v: k for k, v in self.index_vertex.items()}
             vertex = {
                 1: set(analysis_nodes.index),
                 2: set(self.links.index),
@@ -211,9 +268,9 @@ class AnalysisModel(summarymodel.SummaryModel):
             }
             self.pt_los = analysis.fast_path_analysis_od_matrix(
                 los=self.pt_los,
-                node_index=self.node_index,
+                vertex_index=self.vertex_index,
                 vertex=vertex,
-                to_skip=to_skip,
+                to_skip=omitted,
             )
             # reindex cols to original index if necessary
             self.analysis_reindex_pt_los_path(new_cols=to_reindex)
@@ -231,13 +288,20 @@ class AnalysisModel(summarymodel.SummaryModel):
                 vertex=vertex,
             )
 
-    def analysis_reindex_pt_los_path(self, new_cols=['boardings', 'alightings']):
-        # take int paths, like "_boardings", and return original index path "boardings"
-        # ['boardings','alightings',node_path', 'link_path', 'footpaths', 'transfers', 'boarding_links', 'alighting_links']
+    def analysis_reindex_pt_los_path(self, new_cols: list[str] = ['boardings', 'alightings']):
+        """
+        convert self.analysis_pt_los(fast=True) to analysis_pt_los(fast=False) columns
+        take int paths, like "_boardings", and return network index path "boardings" (from int to str)
+        new_cols:
+            ['boardings', 'alightings', node_path', 'link_path', 'footpaths', 'transfers', 'boarding_links', 'alighting_links']
+        return
+            pt_los columns provided in new_cols
+
+        """
 
         for col in new_cols:
             self.pt_los[f'_{col}']
-            self.pt_los[col] = analysis.remap_paths(self.pt_los[f'_{col}'], self.index_node)
+            self.pt_los[col] = analysis.remap_paths(self.pt_los[f'_{col}'], self.index_vertex)
 
     def lighten_car_los(self, los_attributes=['car_los']):
         to_drop = ['node_path', 'link_path', 'ntlegs']
@@ -381,8 +445,11 @@ class AnalysisModel(summarymodel.SummaryModel):
             'time' chose the column in self.links used to compute in_vehicle_time
         waiting_time_expr:
             'headway / 2'. how to compute waiting time from links. self.links.eval('headway / 2')
-
-        return self.pt_los
+        fast:
+            if analysis_pt_los(fast=True) was used. perform the computation on the int paths (faster)
+        return
+            self.pt_los with columns
+                ['time', 'access_time', 'footpath_time', 'waiting_time', 'boarding_time', 'in_vehicle_time']
         """
         assert not (boarding_time is not None and 'boarding_time' in self.links.columns)
         boarding_time = 0 if boarding_time is None else boarding_time
@@ -416,7 +483,7 @@ class AnalysisModel(summarymodel.SummaryModel):
                 self.links,
                 access,
                 footpaths,
-                self.node_index,
+                self.vertex_index,
                 link_time_col=link_time_col,
                 waiting_time_expr=waiting_time_expr,
             )

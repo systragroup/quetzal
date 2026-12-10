@@ -207,22 +207,25 @@ def fast_analysis_path(flat_paths, offsets, vertex_type_lut, to_skip: list[str] 
 
 
 def fast_path_analysis_od_matrix(
-    los: pd.DataFrame, node_index: dict[str, int], vertex: dict[int, set[str]], to_skip=[]
+    los: pd.DataFrame, vertex_index: dict[str, int], vertex: dict[int, set[str]], to_skip=[]
 ):
 
-    vertex_type_lut = np.zeros(len(node_index), dtype=np.int8)
+    vertex_type_lut = np.zeros(len(vertex_index), dtype=np.int8)
     for vtype, vset in vertex.items():
         for v in vset:
-            vertex_type_lut[node_index[v]] = vtype
+            vertex_type_lut[vertex_index[v]] = vtype
 
-    paths = los['path'].values
-    flat_paths, offsets = flatten_jagged_array(paths, node_index)  # type: ignore
+    if '_path' not in los.columns:  # reindex path
+        flat_paths, offsets = flatten_jagged_array(los['path'].to_numpy(), vertex_index)
+        los['_path'] = unflatten_array(flat_paths, offsets)
+    else:
+        flat_paths, offsets = flatten_jagged_array(los['_path'].to_numpy())
+
     analysis_path_list = fast_analysis_path(flat_paths, offsets, vertex_type_lut, to_skip)
 
     for key, item in analysis_path_list.items():
         los[key] = item
 
-    los['_path'] = unflatten_array(flat_paths, offsets)
     los['all_walk'] = los['_link_path'].apply(lambda p: len(p) == 0)
     los['ntransfers'] = los['_boarding_links'].apply(lambda x: max(len(x) - 1, 0))
     return los
@@ -270,36 +273,36 @@ def fast_analysis_pt_time(
     links,
     access,
     footpaths,
-    node_index,
+    vertex_index,
     boarding_time: float | None = None,
     link_time_col='time',
     waiting_time_expr='headway / 2',
 ):
     # anything not a footpath is 0 in the sparse matrix
     paths, offsets = flatten_jagged_array(pt_los['_path'].values)
-    sparse, _ = sparse_matrix(footpaths[['a', 'b', 'time']].values, node_index)
+    sparse, _ = sparse_matrix(footpaths[['a', 'b', 'time']].values, vertex_index)
     arr = np.asarray(sparse[paths[:-1], paths[1:]]).reshape(-1)
     _footpath_time = sum_flat_array(arr, offsets)
 
     # only first 2 and last 2 nodes are ntlegs. but we can check everything as the
     # anything not a connector is 0 in the sparse matrix
-    sparse, _ = sparse_matrix(access[['a', 'b', 'time']].values, node_index)
+    sparse, _ = sparse_matrix(access[['a', 'b', 'time']].values, vertex_index)
     arr = np.asarray(sparse[paths[:-1], paths[1:]]).reshape(-1)
     _access_time = sum_flat_array(arr, offsets)
 
     _dict = links[link_time_col].to_dict()
-    lut = dict_to_lut(_dict, node_index)
+    lut = dict_to_lut(_dict, vertex_index)
     paths, offsets = flatten_jagged_array(pt_los['_link_path'].values)
     _in_vehicle_time = apply_lut_and_sum(paths, offsets, lut)
 
     _dict = links.eval(waiting_time_expr).to_dict()
-    lut = dict_to_lut(_dict, node_index)
+    lut = dict_to_lut(_dict, vertex_index)
     paths, offsets = flatten_jagged_array(pt_los['_boarding_links'].values)
     _waiting_time = apply_lut_and_sum(paths, offsets, lut)
 
     if 'boarding_time' in links.columns:
         _dict = links['boarding_time'].to_dict()
-        lut = dict_to_lut(_dict, node_index)
+        lut = dict_to_lut(_dict, vertex_index)
         paths, offsets = flatten_jagged_array(pt_los['_boarding_links'].values)
         _boarding_time: np.ndarray = apply_lut_and_sum(paths, offsets, lut)
     else:
@@ -366,8 +369,8 @@ def economic_series(od_stack, lines, period_length=1):
     return df
 
 
-def remap_paths(paths: pd.Series, index_node: dict):
-    return remap_jagged_array(paths.to_numpy(), index_node)
+def remap_paths(paths: pd.Series, index_vertex: dict):
+    return remap_jagged_array(paths.to_numpy(), index_vertex)
 
 
 # function definition
