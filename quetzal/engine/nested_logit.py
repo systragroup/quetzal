@@ -129,8 +129,6 @@ def nested_logit_from_paths(
     ref_probabilities=None,
     engine: Literal['polars', 'pandas'] = 'polars',
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    if n_paths_max is None:
-        print('rank are random when n_paths_max is None')
 
     groups_col = od_cols[0]  # split by origin so each tasks have all of the paths for a given origin.
     origins = list(paths[groups_col].unique())
