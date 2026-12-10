@@ -1,10 +1,12 @@
 ## [FUTURE]
 ## Features
-  * new Faster pt path analysis.
-    * create _paths, _boardings etc (starting with _) as int. sm.index_node can be used to decode the ints.
+  * new Faster pt paths analysis.
+    * create _paths, _boardings etc (starting with _) as list of int. sm.index_node can be use to decode back to str.
       this new method uses less memory and is approx 5x faster. usefull when evaluating stuff on dense los.
-      NOTE: not all function will support this at the moment. you can also create the normal paths (with string indexes) with self.analysis_reindex_pt_los_path(new_cols=[]). You can also provide them in analysis_pt_los().
-    * analysis_pt_los(fast=True), analysis_pt_time(fast=True), analysis_route_type(fast=True)
+      NOTE: not all function will support this at the moment. you can also recreate the normal paths (path of str) with self.analysis_reindex_pt_los_path(new_cols=[]). You can also provide them directly in analysis_pt_los(to_reindex=[]).
+    * analysis_pt_los(fast=True)
+    * analysis_pt_time(fast=True)
+    * analysis_pt_route_type(fast=True)
 
 ## [3.12.2] (2026-11-25)
 

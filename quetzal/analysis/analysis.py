@@ -2,13 +2,13 @@ import numpy as np
 import pandas as pd
 from quetzal.analysis import on_demand
 from quetzal.engine.fast_utils import (
-    to_pyarrow,
+    unflatten_array,
     get_offset_from_mask,
-    jagged_to_flat,
-    remap_jagged,
+    flatten_jagged_array,
     dict_to_lut,
-    apply_lut,
+    apply_lut_and_sum,
     sum_flat_array,
+    remap_jagged_array,
 )
 from quetzal.engine.pathfinder_utils import sparse_matrix
 
@@ -179,28 +179,28 @@ def fast_analysis_path(flat_paths, offsets, vertex_type_lut, to_skip: list[str] 
     los = {}
     if 'boardings' not in to_skip:
         mask = is_node & next_is_link
-        los['_boardings'] = to_pyarrow(nodes[mask], get_offset_from_mask(mask, offsets))
+        los['_boardings'] = unflatten_array(nodes[mask], get_offset_from_mask(mask, offsets))
     if 'alightings' not in to_skip:
         mask = is_node & prev_is_link
-        los['_alightings'] = to_pyarrow(nodes[mask], get_offset_from_mask(mask, offsets))
+        los['_alightings'] = unflatten_array(nodes[mask], get_offset_from_mask(mask, offsets))
     if 'transfers' not in to_skip:
         mask = is_node & next_is_link & prev_is_link
-        los['_transfers'] = to_pyarrow(nodes[mask], get_offset_from_mask(mask, offsets))
+        los['_transfers'] = unflatten_array(nodes[mask], get_offset_from_mask(mask, offsets))
     if 'node_path' not in to_skip:
         mask = is_node
-        los['_node_path'] = to_pyarrow(nodes[mask], get_offset_from_mask(mask, offsets))
+        los['_node_path'] = unflatten_array(nodes[mask], get_offset_from_mask(mask, offsets))
     if 'link_path' not in to_skip:
         mask = is_link
-        los['_link_path'] = to_pyarrow(nodes[mask], get_offset_from_mask(mask, offsets))
+        los['_link_path'] = unflatten_array(nodes[mask], get_offset_from_mask(mask, offsets))
     if 'boarding_links' not in to_skip:
         mask = is_link & ~prev_is_link
-        los['_boarding_links'] = to_pyarrow(nodes[mask], get_offset_from_mask(mask, offsets))
+        los['_boarding_links'] = unflatten_array(nodes[mask], get_offset_from_mask(mask, offsets))
     if 'alighting_links' not in to_skip:
         mask = is_link & ~next_is_link
-        los['_alighting_links'] = to_pyarrow(nodes[mask], get_offset_from_mask(mask, offsets))
+        los['_alighting_links'] = unflatten_array(nodes[mask], get_offset_from_mask(mask, offsets))
     if 'footpaths' not in to_skip:
         mask = is_node & prev_is_node
-        los['_footpaths'] = to_pyarrow(
+        los['_footpaths'] = unflatten_array(
             np.column_stack([from_nodes[mask], nodes[mask]]), get_offset_from_mask(mask, offsets)
         )
     return los
@@ -216,13 +216,13 @@ def fast_path_analysis_od_matrix(
             vertex_type_lut[node_index[v]] = vtype
 
     paths = los['path'].values
-    flat_paths, offsets = jagged_to_flat(paths, node_index)  # type: ignore
+    flat_paths, offsets = flatten_jagged_array(paths, node_index)  # type: ignore
     analysis_path_list = fast_analysis_path(flat_paths, offsets, vertex_type_lut, to_skip)
 
     for key, item in analysis_path_list.items():
         los[key] = item
 
-    los['_path'] = to_pyarrow(flat_paths, offsets)
+    los['_path'] = unflatten_array(flat_paths, offsets)
     los['all_walk'] = los['_link_path'].apply(lambda p: len(p) == 0)
     los['ntransfers'] = los['_boarding_links'].apply(lambda x: max(len(x) - 1, 0))
     return los
@@ -276,7 +276,7 @@ def fast_analysis_pt_time(
     waiting_time_expr='headway / 2',
 ):
     # anything not a footpath is 0 in the sparse matrix
-    paths, offsets = jagged_to_flat(pt_los['_path'].values)
+    paths, offsets = flatten_jagged_array(pt_los['_path'].values)
     sparse, _ = sparse_matrix(footpaths[['a', 'b', 'time']].values, node_index)
     arr = np.asarray(sparse[paths[:-1], paths[1:]]).reshape(-1)
     _footpath_time = sum_flat_array(arr, offsets)
@@ -289,19 +289,19 @@ def fast_analysis_pt_time(
 
     _dict = links[link_time_col].to_dict()
     lut = dict_to_lut(_dict, node_index)
-    paths, offsets = jagged_to_flat(pt_los['_link_path'].values)
-    _in_vehicle_time = apply_lut(paths, offsets, lut)
+    paths, offsets = flatten_jagged_array(pt_los['_link_path'].values)
+    _in_vehicle_time = apply_lut_and_sum(paths, offsets, lut)
 
     _dict = links.eval(waiting_time_expr).to_dict()
     lut = dict_to_lut(_dict, node_index)
-    paths, offsets = jagged_to_flat(pt_los['_boarding_links'].values)
-    _waiting_time = apply_lut(paths, offsets, lut)
+    paths, offsets = flatten_jagged_array(pt_los['_boarding_links'].values)
+    _waiting_time = apply_lut_and_sum(paths, offsets, lut)
 
     if 'boarding_time' in links.columns:
         _dict = links['boarding_time'].to_dict()
         lut = dict_to_lut(_dict, node_index)
-        paths, offsets = jagged_to_flat(pt_los['_boarding_links'].values)
-        _boarding_time: np.ndarray = apply_lut(paths, offsets, lut)
+        paths, offsets = flatten_jagged_array(pt_los['_boarding_links'].values)
+        _boarding_time: np.ndarray = apply_lut_and_sum(paths, offsets, lut)
     else:
         assert boarding_time, 'boarding_time should be specified if its not in links.columns'
         _boarding_time = pt_los['_boarding_links'].apply(lambda t: len(t) * boarding_time)
@@ -366,8 +366,8 @@ def economic_series(od_stack, lines, period_length=1):
     return df
 
 
-def remap_paths(paths: np.ndarray, index_node: dict):
-    return remap_jagged(paths, index_node)
+def remap_paths(paths: pd.Series, index_node: dict):
+    return remap_jagged_array(paths.to_numpy(), index_node)
 
 
 # function definition

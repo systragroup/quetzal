@@ -237,7 +237,7 @@ class AnalysisModel(summarymodel.SummaryModel):
 
         for col in new_cols:
             self.pt_los[f'_{col}']
-            self.pt_los[col] = analysis.remap_paths(self.pt_los[f'_{col}'].to_numpy(), self.index_node)
+            self.pt_los[col] = analysis.remap_paths(self.pt_los[f'_{col}'], self.index_node)
 
     def lighten_car_los(self, los_attributes=['car_los']):
         to_drop = ['node_path', 'link_path', 'ntlegs']
