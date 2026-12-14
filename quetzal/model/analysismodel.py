@@ -413,7 +413,7 @@ class AnalysisModel(summarymodel.SummaryModel):
 
     def analysis_pt_time(
         self,
-        boarding_time=None,
+        boarding_time: float | None = None,
         alighting_time=None,
         walk_on_road=False,
         time_only=False,
@@ -441,8 +441,10 @@ class AnalysisModel(summarymodel.SummaryModel):
             self.pt_los with columns
                 ['time', 'access_time', 'footpath_time', 'waiting_time', 'boarding_time', 'in_vehicle_time']
         """
-        assert not (boarding_time is not None and 'boarding_time' in self.links.columns)
-        boarding_time = 0 if boarding_time is None else boarding_time
+        assert not (boarding_time is not None and 'boarding_time' in self.links.columns), (
+            'boarding_time must be None when there is a boarding_time column in self.links'
+        )
+        boarding_time = 0 if (boarding_time is None and 'boarding_time' not in self.links.columns) else boarding_time
         assert alighting_time is None, 'cannot perform analysis_pt_time with alighting_time'
 
         if walk_on_road:
@@ -476,6 +478,7 @@ class AnalysisModel(summarymodel.SummaryModel):
                 self.vertex_index,
                 link_time_col=link_time_col,
                 waiting_time_expr=waiting_time_expr,
+                boarding_time=boarding_time,
             )
         else:
             times = analysis.analysis_pt_time(
@@ -485,6 +488,7 @@ class AnalysisModel(summarymodel.SummaryModel):
                 footpaths,
                 link_time_col=link_time_col,
                 waiting_time_expr=waiting_time_expr,
+                boarding_time=boarding_time,
             )
 
         for key, value in times.items():

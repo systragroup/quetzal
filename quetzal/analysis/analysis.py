@@ -247,7 +247,7 @@ def analysis_pt_time(
         d = links['boarding_time'].to_dict()
         _boarding_time = pt_los['boarding_links'].apply(lambda ls: sum([d[t] for t in ls]))
     else:
-        assert boarding_time, 'boarding_time should be specified if its not in links.columns'
+        assert boarding_time is not None, 'boarding_time should be specified if its not in links.columns'
         _boarding_time = pt_los['boarding_links'].apply(lambda t: len(t) * boarding_time)
 
     return {

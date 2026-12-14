@@ -39,19 +39,25 @@ def init_network(sm, method='aon', segments=['car'], time_col='time', access_tim
     """
     road_links = sm.road_links.copy()
     zone_to_road = sm.zone_to_road.copy()
+    aon = method == 'aon'
+
+    if aon:
+        # drop dup for aon instead of asserting as we dont really care
+        road_links = road_links.drop_duplicates(subset=['a', 'b'])
+        zone_to_road = zone_to_road.drop_duplicates(subset=['a', 'b'])
+
     assert not road_links.set_index(['a', 'b']).index.has_duplicates, (
         'there are duplicated road_links (same a,b for a road_links)'
     )
-
     assert not zone_to_road.set_index(['a', 'b']).index.has_duplicates, (
         'there are duplicated zone_to_road (same a,b for a zone_to_road)'
     )
     assert not road_links.index.has_duplicates, 'there are duplicated index in road_links'
-    assert not zone_to_road.index.has_duplicates, 'there are duplicated index in zone_to_road'
+    if zone_to_road.index.has_duplicates:
+        print('there are duplicated index in zone_to_road: force reindex')
+        zone_to_road = sm.zone_to_road.reset_index(drop=True)
 
     assert time_col in road_links.columns, f'time_column: {time_col} not found in road_links.'
-
-    aon = method == 'aon'
 
     test_zone_to_road_network(road_links, zone_to_road)
     zone_to_road = _zone_to_road_preparation(zone_to_road, segments, time_col, access_time, aon, log)

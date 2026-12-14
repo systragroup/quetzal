@@ -1,6 +1,6 @@
 ## [3.14.0] (2026-12-10)
 ## Optimization
- * Faster pt pathfinder: 
+ * Faster pt pathfinder  (3x faster): 
     * Added argument fast=True to use the vertex index (int) like in analysis_pt_los.
     * this also improve analysis_pt_los performance as there is no tuple of string to arr of int conversion
 
@@ -8,6 +8,10 @@
   * preparation_analysis_pt_vertices() must be run before pathfinder or analysis_pt_los now. this ensure consistency of vertex between TransportModel and AnalysisModel
   * preparation_analysis_pt_vertices() return a new df self.pt_vertices that gives the model vertices index
 
+## bug fixes
+  * step_pt_pathfinder: add back path_analysis=True arg
+  * analysis_pt_time: boarding_time was not working as a float (was using the self.links.columns)
+  * AON_road_pathfinder: allow more problem in the network. let rlinks have duplicates.reindex zone_to_road when index are duplicated.
 ## [3.13.1] (2026-12-10)
 ## Changes 
  * fast pt paths analysis methods

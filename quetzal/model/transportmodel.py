@@ -429,6 +429,7 @@ class TransportModel(optimalmodel.OptimalModel, parkridemodel.ParkRideModel):
         fast: bool = False,
         keep_pathfinder: bool = False,
         force: bool = False,
+        path_analysis: bool = True,
         **kwargs,
     ):
         """Performs public transport pathfinder.
@@ -485,15 +486,20 @@ class TransportModel(optimalmodel.OptimalModel, parkridemodel.ParkRideModel):
         force : bool, optional, default False
             If True, will NOT perform integrity_test_collision on the 'nodes', 'links', 'zones','road_nodes', 'road_links'.
 
+        path_analysis : bool, optional, default True
+            Performs paths analysis, adds columns 'all_walk' and 'ntransfers' to the output pt_los
 
         Builds
         ----------
         self.pt_los :
 
         """
-        if 'path_analysis' in kwargs:
-            kwargs.pop('path_analysis', None)
-            print('path_analysis arg was removed. run sm.analysis_pt_los() instead after this pathfinder')
+        if 'speedup' in kwargs:
+            kwargs.pop('speedup', None)
+            print('speedup arg is deprecated. please remove')
+        # if 'path_analysis' in kwargs:
+        #     kwargs.pop('path_analysis', None)
+        #     print('path_analysis arg is deprecated. please remove. run sm.analysis_pt_los() instead after')
         sets = ['nodes', 'links', 'zones']
         if walk_on_road:
             sets += ['road_nodes', 'road_links']
@@ -515,8 +521,10 @@ class TransportModel(optimalmodel.OptimalModel, parkridemodel.ParkRideModel):
 
         if keep_pathfinder:
             self.publicpathfinder = publicpathfinder
-
         self.pt_los = publicpathfinder.paths
+
+        if path_analysis:
+            self.analysis_pt_los(walk_on_road=walk_on_road, fast=fast)
 
     @track_args
     def step_modal_split(self, build_od_stack=True, **modal_split_kwargs):
