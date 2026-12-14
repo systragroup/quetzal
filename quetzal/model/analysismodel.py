@@ -156,7 +156,7 @@ class AnalysisModel(summarymodel.SummaryModel):
                     return mode
             return hierarchy[-1]
 
-        route_type_dict = self.links['route_type'].to_dict()
+        route_type_dict: dict[str, str] = self.links['route_type'].to_dict()  # type: ignore
         if fast:
             int_route_type_dict = {self.vertex_index[k]: v for k, v in route_type_dict.items()}
             self.pt_los['route_types'] = self.pt_los['_link_path'].apply(
@@ -209,14 +209,12 @@ class AnalysisModel(summarymodel.SummaryModel):
         """
         from pt_los['path'] build subpath columns such as boardings nodes, link_path, etc.
 
-
         walk_on_road:
             if walk on road.
         fast:
             if False: build with normal network indexes (str)
             if True: build with int indexes. paths will start with a underscore to flag the indexing method ('_boardings' instead of 'boardings').
                     This will also ensure that subsequent method will fail if they dont support this indexing method.
-
 
         omitted:
             if fast=True, will not build the provided columns (ex: omitted=['footpaths', 'node_path'])
@@ -249,43 +247,36 @@ class AnalysisModel(summarymodel.SummaryModel):
                     '_alighting_links',
                     '_all_walk',
                     '_ntransfers']
-                self.vertex_index: dict[node,int]
-                self.index_vertex: dict[int:node]
+
 
         """
         to_reindex = [] if to_reindex is None else to_reindex
         omitted = [] if omitted is None else omitted
 
-        analysis_nodes = pd.concat([self.nodes, self.road_nodes]) if walk_on_road else self.nodes
+        if 'pt_vertices' not in self.__dict__:
+            print('preparation_analysis_pt_vertices')
+            self.preparation_analysis_pt_vertices(walk_on_road=walk_on_road)
+
         if fast:  # fast method. return paths as lsit of int
-            vertex_sets = {*analysis_nodes.index, *self.links.index, *self.zones.index}
-            self.index_vertex = {i: k for i, k in enumerate(vertex_sets)}
-            self.vertex_index = {v: k for k, v in self.index_vertex.items()}
-            vertex = {
-                1: set(analysis_nodes.index),
-                2: set(self.links.index),
-                0: set(self.zones.index),
-            }
+            _type_mapping = {'centroid': 0, 'node': 1, 'link': 2}
+            self.pt_vertices['_type'] = self.pt_vertices['type'].map(_type_mapping)
+            vertex_type: dict[int, int] = self.pt_vertices['_type'].to_dict()  # type: ignore
+
             self.pt_los = analysis.fast_path_analysis_od_matrix(
                 los=self.pt_los,
                 vertex_index=self.vertex_index,
-                vertex=vertex,
+                vertex_type=vertex_type,
                 to_skip=omitted,
             )
             # reindex cols to original index if necessary
             self.analysis_reindex_pt_los_path(new_cols=to_reindex)
 
         else:
-            vertex = {
-                'node': set(analysis_nodes.index),
-                'link': set(self.links.index),
-                'centroid': set(self.centroids.index),
-            }
-
+            vertex: dict[str, str] = self.pt_vertices.set_index('vertex')['type'].to_dict()  # type: ignore
             self.pt_los = analysis.path_analysis_od_matrix(
                 od_matrix=self.pt_los,
                 links=self.links,
-                vertex=vertex,
+                vertex_type=vertex,
             )
 
     def analysis_reindex_pt_los_path(self, new_cols: list[str] = ['boardings', 'alightings']):
@@ -300,7 +291,6 @@ class AnalysisModel(summarymodel.SummaryModel):
         """
 
         for col in new_cols:
-            self.pt_los[f'_{col}']
             self.pt_los[col] = analysis.remap_paths(self.pt_los[f'_{col}'], self.index_vertex)
 
     def lighten_car_los(self, los_attributes=['car_los']):

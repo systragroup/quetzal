@@ -6,6 +6,8 @@ from quetzal.analysis import analysis
 from quetzal.engine import engine, nested_logit
 from quetzal.engine.park_and_ride_pathfinder import ParkRidePathFinder
 from quetzal.engine.pathfinder import PublicPathFinder
+
+# TODO: make the roadpathfinder an object for simple import
 from quetzal.engine.road_pathfinder import (
     init_network,
     init_volumes,
@@ -75,6 +77,7 @@ class TransportModel(optimalmodel.OptimalModel, parkridemodel.ParkRideModel):
     los: pd.DataFrame
     te_los: pd.DataFrame
 
+    # TOMOVE
     @track_args
     def step_distribution(self, segmented=False, deterrence_matrix=None, **od_volume_from_zones_kwargs):
         """Function performing distribution of flows with doubly constrained algorithm,
@@ -417,16 +420,15 @@ class TransportModel(optimalmodel.OptimalModel, parkridemodel.ParkRideModel):
     @track_args
     def step_pt_pathfinder(
         self,
-        broken_routes=True,
-        broken_modes=True,
-        route_column='route_id',
-        mode_column='route_type',
-        boarding_time=None,
-        speedup=False,
-        walk_on_road=False,
-        keep_pathfinder=False,
-        force=False,
-        path_analysis=True,
+        broken_routes: bool = True,
+        broken_modes: bool = True,
+        route_column: str = 'route_id',
+        mode_column: str = 'route_type',
+        boarding_time: str | float | None = None,
+        vertex_index: dict[str, int] | None = None,
+        walk_on_road: bool = False,
+        keep_pathfinder: bool = False,
+        force: bool = False,
         **kwargs,
     ):
         """Performs public transport pathfinder.
@@ -468,7 +470,8 @@ class TransportModel(optimalmodel.OptimalModel, parkridemodel.ParkRideModel):
         alighting_time : float, optional, default None
             aditional alighting time
 
-        speedup : not used anymore
+        vertex_index : dict[int,str], optional, default None
+            return paths with vertex_index (int). run preparation_analysis_pt_vertices() first to have self.vertex_index
 
         walk_on_road : bool, optional, default False
             If True, will consider using the road network and zone_to_road for pedestrian paths.
@@ -482,15 +485,15 @@ class TransportModel(optimalmodel.OptimalModel, parkridemodel.ParkRideModel):
         force : bool, optional, default False
             If True, will NOT perform integrity_test_collision on the 'nodes', 'links', 'zones','road_nodes', 'road_links'.
 
-        path_analysis : bool, optional, default True
-            Performs paths analysis, adds columns 'all_walk' and 'ntransfers' to the output pt_los
-
 
         Builds
         ----------
         self.pt_los :
 
         """
+        if 'path_analysis' in kwargs:
+            kwargs.pop('path_analysis', None)
+            print('path_analysis arg was removed. run sm.analysis_pt_los() instead after this pathfinder')
         sets = ['nodes', 'links', 'zones']
         if walk_on_road:
             sets += ['road_nodes', 'road_links']
@@ -506,6 +509,7 @@ class TransportModel(optimalmodel.OptimalModel, parkridemodel.ParkRideModel):
             route_column=route_column,
             mode_column=mode_column,
             boarding_time=boarding_time,
+            vertex_index=vertex_index,
             **kwargs,
         )
 
@@ -513,12 +517,6 @@ class TransportModel(optimalmodel.OptimalModel, parkridemodel.ParkRideModel):
             self.publicpathfinder = publicpathfinder
 
         self.pt_los = publicpathfinder.paths
-        analysis_nodes = pd.concat([self.nodes, self.road_nodes]) if walk_on_road else self.nodes
-        print('path_analysis')
-        if path_analysis:
-            self.pt_los = analysis.path_analysis_od_matrix(
-                od_matrix=self.pt_los, links=self.links, nodes=analysis_nodes, centroids=self.centroids
-            )
 
     @track_args
     def step_modal_split(self, build_od_stack=True, **modal_split_kwargs):

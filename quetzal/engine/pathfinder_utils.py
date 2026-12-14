@@ -5,7 +5,8 @@ from scipy.sparse.csgraph import dijkstra
 import numba as nb
 from copy import deepcopy
 from quetzal.os.parallel_call import parallel_executor
-
+from quetzal.engine.fast_utils import get_jagged_path, unflatten_array
+from quetzal.engine.fast_utils import hash_paths, flatten_jagged_array
 import fast_dijkstra as fd
 
 
@@ -260,7 +261,7 @@ def split_od_set(od_set, maxiter=10000):
     return o_od_set, d_od_set - o_od_set
 
 
-def efficient_od_sets(od_set, factor=1, verbose=False):
+def efficient_od_sets(od_set, factor: float = 1, verbose=False):
     o_od_set, d_od_set = split_od_set(od_set)
     no = len({o for o, d in o_od_set})
     nd = len({d for o, d in d_od_set})
@@ -351,7 +352,7 @@ def sparse_matrix_with_access_penalty(edges, sources=set(), penalty=1e9):
     return sparse_matrix(penalty_edges)
 
 
-def _link_edges(links, boarding_time=None, alighting_time=None):
+def _link_edges(links, boarding_time: float | str | None = None, alighting_time: float | str | None = None):
     """
     :param links: Description
     :param boarding_time: if None: column boarding_time
@@ -463,6 +464,7 @@ def paths_from_edges(
     # edges can be transmitted as a CSR matrix
     csgraph=None,  # CSR matrix
     node_index=None,  # {name such as 'link_123': matrix index}
+    vertex_index: dict | None = None,
     num_cores=1,
 ):
     if od_set:
@@ -471,11 +473,12 @@ def paths_from_edges(
         if sources is not None:
             sources = [s for s in sources if s in o_set]
         else:
-            sources = list(o_set)
+            sources = sorted(o_set)
         if targets is not None:
             targets = [t for t in targets if t in d_set]
         else:
-            targets = list(d_set)
+            targets = sorted(d_set)
+
     reverse = len(sources) > len(targets)
     if reverse:
         if log:
@@ -493,7 +496,6 @@ def paths_from_edges(
 
     # INDEX
     source_indices = [node_index[s] for s in sources]
-    target_indices = [node_index[t] for t in targets]
     source_index = dict(zip(sources, range(len(sources))))
     index_node = {v: k for k, v in node_index.items()}
     # DIKSTRA
@@ -501,34 +503,47 @@ def paths_from_edges(
         csgraph=csgraph, indices=source_indices, return_predecessors=True, limit=cutoff + penalty, num_threads=num_cores
     )
 
-    dist_matrix = dist_matrix.T[target_indices].T
-    df = pd.DataFrame(dist_matrix, index=sources, columns=targets)
-
-    df.columns.name = 'destination'
-    df.index.name = 'origin'
-
     if od_set is not None:
         od_index = {(d, o) for o, d in od_set} if reverse else od_set
-        mask = pd.Series(index=od_index, data=1).unstack()
-        mask.index.name = 'origin'
-        mask.columns.name = 'destination'
-        df = df.multiply(mask)
+        odl = pd.MultiIndex.from_tuples(od_index, names=['origin', 'destination']).to_frame(index=False)
+    else:
+        odl = pd.MultiIndex.from_product([sources, targets], names=['origin', 'destination']).to_frame(index=False)
 
-    stack = df.stack()
+    odl['_origin'] = odl['origin'].map(source_index)
+    odl['_destination'] = odl['destination'].map(node_index)
+    odl['length'] = dist_matrix[odl['_origin'].to_numpy(), odl['_destination'].to_numpy()] - penalty
 
-    stack.name = 'length'
-    stack -= penalty
-    stack = stack.loc[stack < np.inf]
-    odl = stack.reset_index()
-    od_list = odl[['origin', 'destination']].values
-    path = get_reversed_path if reverse else get_path
+    odl = odl[odl['length'] < np.inf]
 
-    paths = [tuple(index_node[i] for i in path(predecessors, source_index[o], node_index[d])) for o, d in od_list]
-    odl['path'] = paths
-
+    if vertex_index is None:
+        od_list = odl[['_origin', '_destination']].values
+        path = get_reversed_path if reverse else get_path
+        paths = [tuple(index_node[i] for i in path(predecessors, o, d)) for o, d in od_list]
+        odl['path'] = paths
+    else:
+        # flatten list of list
+        path = get_jagged_path(odl[['_origin', '_destination']].to_numpy(), predecessors, reverse)
+        flat_path, offsets = path.values, path.offsets
+        # create a dict (lut) from dijkstra sparse index (index_node) to model int vertex index (vertex_index)
+        lut = np.zeros(len(index_node) + 1, dtype=np.int32)
+        for k, v in index_node.items():
+            lut[k] = vertex_index.get(v, 0)
+        flat_path = lut[flat_path]
+        odl['_path'] = unflatten_array(flat_path, offsets)  # path as array of int32
+    odl = odl.drop(columns=['_origin', '_destination'])
     if reverse:
         odl[['origin', 'destination']] = odl[['destination', 'origin']]
     return odl
+
+
+def drop_duplicate_paths(los: pd.DataFrame):
+    # to be collision safe. we hash paths and paths+1.
+    flats, offsets = flatten_jagged_array(los['_path'].to_numpy())
+    los['_hash'] = hash_paths(flats, offsets)
+    mask1 = ~los.duplicated(subset=['_hash']).to_numpy()
+    los['_hash'] = hash_paths(flats + 1, offsets)  # add 1 to every value in path to get another hash
+    mask2 = ~los.duplicated(subset=['_hash']).to_numpy()
+    return los[mask1 & mask2].drop(columns=['_hash'])
 
 
 def adjacency_matrix(links, ntlegs, footpaths, ntlegs_penalty=1e9, boarding_time=None, alighting_time=None):
