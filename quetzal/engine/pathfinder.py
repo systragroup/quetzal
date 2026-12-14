@@ -18,11 +18,18 @@ from quetzal.engine.pathfinder_utils import (
 
 
 class PublicPathFinder:
-    def __init__(self, model, walk_on_road=False):
+    def __init__(self, model, walk_on_road=False, fast=False):
         self.zones = model.zones.copy()
         self.links = engine.graph_links(model.links.copy())
         self.csgraph = None
         self.node_index = None
+        self.vertex_index: dict[str, int] | None = None
+        if fast:  # use int index. need to have preparation_analysis_pt_vertices() done first
+            if 'vertex_index' in model.__dict__:
+                self.vertex_index = model.vertex_index
+            else:
+                self.vertex_index = None
+                print('cannot use fast=True. Need to run self.preparation_analysis_pt_vertices() first')
 
         if walk_on_road:
             road_links = model.road_links.copy()
@@ -320,13 +327,14 @@ class PublicPathFinder:
         cutoff: float = np.inf,
         od_set: set | None = None,
         verbose: bool = True,
-        vertex_index: dict[str, int] | None = None,
+        fast: bool = False,
         num_cores: int = 1,
         **kwargs,
     ):
         if od_set is None:
             pole_set = set(self.zones.index)
             od_set = set([(i, j) for i in pole_set for j in pole_set])
+        vertex_index = self.vertex_index if fast else None
 
         self.find_best_path(
             cutoff=cutoff,

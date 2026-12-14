@@ -425,8 +425,8 @@ class TransportModel(optimalmodel.OptimalModel, parkridemodel.ParkRideModel):
         route_column: str = 'route_id',
         mode_column: str = 'route_type',
         boarding_time: str | float | None = None,
-        vertex_index: dict[str, int] | None = None,
         walk_on_road: bool = False,
+        fast: bool = False,
         keep_pathfinder: bool = False,
         force: bool = False,
         **kwargs,
@@ -470,7 +470,7 @@ class TransportModel(optimalmodel.OptimalModel, parkridemodel.ParkRideModel):
         alighting_time : float, optional, default None
             aditional alighting time
 
-        vertex_index : dict[int,str], optional, default None
+        fast : bool, optional, default False
             return paths with vertex_index (int). run preparation_analysis_pt_vertices() first to have self.vertex_index
 
         walk_on_road : bool, optional, default False
@@ -502,14 +502,14 @@ class TransportModel(optimalmodel.OptimalModel, parkridemodel.ParkRideModel):
             self.integrity_test_collision(sets)
 
         print('start publicpathfinder')
-        publicpathfinder = PublicPathFinder(self, walk_on_road=walk_on_road)
+        publicpathfinder = PublicPathFinder(self, walk_on_road=walk_on_road, fast=fast)
         publicpathfinder.find_best_paths(
             broken_routes=broken_routes,
             broken_modes=broken_modes,
             route_column=route_column,
             mode_column=mode_column,
             boarding_time=boarding_time,
-            vertex_index=vertex_index,
+            fast=fast,
             **kwargs,
         )
 
