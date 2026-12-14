@@ -1,3 +1,13 @@
+## [3.14.0] (2026-12-10)
+## Optimization
+ * Faster pt pathfinder: 
+    * Added argument fast=True to use the vertex index (int) like in analysis_pt_los.
+    * this also improve analysis_pt_los performance as there is no tuple of string to arr of int conversion
+
+## Changes 
+  * preparation_analysis_pt_vertices() must be run before pathfinder or analysis_pt_los now. this ensure consistency of vertex between TransportModel and AnalysisModel
+  * preparation_analysis_pt_vertices() return a new df self.pt_vertices that gives the model vertices index
+
 ## [3.13.1] (2026-12-10)
 ## Changes 
  * fast pt paths analysis methods
