@@ -497,9 +497,6 @@ class TransportModel(optimalmodel.OptimalModel, parkridemodel.ParkRideModel):
         if 'speedup' in kwargs:
             kwargs.pop('speedup', None)
             print('speedup arg is deprecated. please remove')
-        # if 'path_analysis' in kwargs:
-        #     kwargs.pop('path_analysis', None)
-        #     print('path_analysis arg is deprecated. please remove. run sm.analysis_pt_los() instead after')
         sets = ['nodes', 'links', 'zones']
         if walk_on_road:
             sets += ['road_nodes', 'road_links']
@@ -524,6 +521,7 @@ class TransportModel(optimalmodel.OptimalModel, parkridemodel.ParkRideModel):
         self.pt_los = publicpathfinder.paths
 
         if path_analysis:
+            print('path_analysis')
             self.analysis_pt_los(walk_on_road=walk_on_road, fast=fast)
 
     @track_args

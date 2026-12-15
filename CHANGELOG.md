@@ -1,4 +1,4 @@
-## [3.14.0] (2026-12-10)
+## [3.13.2] (2026-12-15)
 ## Optimization
  * Faster pt pathfinder  (3x faster): 
     * Added argument fast=True to use the vertex index (int) like in analysis_pt_los.
