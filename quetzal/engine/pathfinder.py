@@ -5,16 +5,31 @@ from tqdm import tqdm
 
 from quetzal.engine import engine
 from quetzal.engine.graph_utils import combine_edges, expand_path
-from quetzal.engine.pathfinder_utils import paths_from_edges, link_edge_array, sparse_matrix_with_access_penalty
-from quetzal.engine.pathfinder_utils import get_first_and_last, get_all, pruned_matrix, efficient_od_sets
+from quetzal.engine.pathfinder_utils import (
+    paths_from_edges,
+    link_edge_array,
+    sparse_matrix_with_access_penalty,
+    get_first_and_last,
+    get_all,
+    pruned_matrix,
+    efficient_od_sets,
+    drop_duplicate_paths,
+)
 
 
 class PublicPathFinder:
-    def __init__(self, model, walk_on_road=False):
+    def __init__(self, model, walk_on_road=False, fast=False):
         self.zones = model.zones.copy()
         self.links = engine.graph_links(model.links.copy())
         self.csgraph = None
         self.node_index = None
+        self.vertex_index: dict[str, int] | None = None
+        if fast:  # use int index. need to have preparation_analysis_pt_vertices() done first
+            if 'vertex_index' in model.__dict__:
+                self.vertex_index = model.vertex_index
+            else:
+                self.vertex_index = None
+                print('cannot use fast=True. Need to run self.preparation_analysis_pt_vertices() first')
 
         if walk_on_road:
             road_links = model.road_links.copy()
@@ -66,7 +81,7 @@ class PublicPathFinder:
     def build_route_type_sets(self, first_and_last_only=False):
         self.build_best_paths_sets(column='route_type', first_and_last_only=first_and_last_only)
 
-    def build_od_sets(self, split_factor=0, verbose=False, drop_empty_sets=True):
+    def build_od_sets(self, split_factor: float = 0, verbose=False, drop_empty_sets=True):
         self.combinations = {
             column: {frozenset(broken) for broken in combinations} for column, combinations in self.combinations.items()
         }
@@ -140,13 +155,14 @@ class PublicPathFinder:
 
     def find_best_path(
         self,
-        od_set=None,
-        cutoff=np.inf,
-        boarding_time=None,
-        build_shortcuts=False,
-        keep_matrix=False,
-        verbose=False,
-        num_cores=1,
+        od_set: set | None = None,
+        cutoff: float = np.inf,
+        boarding_time: float | str | None = None,
+        build_shortcuts: bool = False,
+        keep_matrix: bool = False,
+        verbose: bool = False,
+        vertex_index: dict[str, int] | None = None,
+        num_cores: int = 1,
     ):
         link_e = link_edge_array(self.links, boarding_time=boarding_time)
         footpaths_e = self.footpaths[['a', 'b', 'time']].values
@@ -155,7 +171,7 @@ class PublicPathFinder:
         if keep_matrix:
             self.csgraph, self.node_index = sparse_matrix_with_access_penalty(edges, sources=self.zones.index)
 
-        if build_shortcuts:
+        if (build_shortcuts) and (od_set is not None):
             keep = {o for o, d in od_set}.union({d for o, d in od_set})
             e, s = combine_edges(edges, keep=keep)
             los = paths_from_edges(edges=e, od_set=od_set, cutoff=cutoff, log=True, num_cores=num_cores)
@@ -168,6 +184,7 @@ class PublicPathFinder:
                 cutoff=cutoff,
                 csgraph=self.csgraph,
                 node_index=self.node_index,
+                vertex_index=vertex_index,
                 log=verbose,
                 num_cores=num_cores,
             )
@@ -187,6 +204,7 @@ class PublicPathFinder:
         reuse_matrix=True,
         log=False,
         keep_matrix=False,
+        vertex_index: dict[str, int] | None = None,
         num_cores=1,
     ):
         def get_task(column, combination, od_set=None):
@@ -264,6 +282,7 @@ class PublicPathFinder:
                         csgraph=pcsgraph,
                         node_index=pnode_index,
                         log=log,
+                        vertex_index=vertex_index,
                         num_cores=num_cores,
                     )
                 o_los['reversed'] = False
@@ -281,6 +300,7 @@ class PublicPathFinder:
                         csgraph=pcsgraph,
                         node_index=pnode_index,
                         log=log,
+                        vertex_index=vertex_index,
                         num_cores=num_cores,
                     )
                 d_los['reversed'] = True
@@ -299,23 +319,31 @@ class PublicPathFinder:
 
     def find_best_paths(
         self,
-        route_column='route_id',
-        mode_column='route_type',
-        broken_routes=False,
-        broken_modes=False,
-        drop_duplicates=True,
-        cutoff=np.inf,
-        od_set=None,
-        verbose=True,
-        num_cores=1,
+        route_column: str = 'route_id',
+        mode_column: str = 'route_type',
+        broken_routes: bool = False,
+        broken_modes: bool = False,
+        drop_duplicates: bool = True,
+        cutoff: float = np.inf,
+        od_set: set | None = None,
+        verbose: bool = True,
+        fast: bool = False,
+        num_cores: int = 1,
         **kwargs,
     ):
         if od_set is None:
             pole_set = set(self.zones.index)
             od_set = set([(i, j) for i in pole_set for j in pole_set])
+        vertex_index = self.vertex_index if fast else None
 
         self.find_best_path(
-            cutoff=cutoff, od_set=od_set, verbose=verbose, keep_matrix=True, num_cores=num_cores, **kwargs
+            cutoff=cutoff,
+            od_set=od_set,
+            verbose=verbose,
+            keep_matrix=True,
+            vertex_index=vertex_index,
+            num_cores=num_cores,
+            **kwargs,
         )  # builds the graph
 
         self.combinations = dict()
@@ -350,6 +378,7 @@ class PublicPathFinder:
                 reuse_matrix=True,
                 keep_matrix=True,
                 log=verbose,
+                vertex_index=vertex_index,
                 num_cores=num_cores,
                 **kwargs,
             )
@@ -369,6 +398,7 @@ class PublicPathFinder:
                 prune=False,
                 reuse_matrix=True,
                 log=verbose,
+                vertex_index=vertex_index,
                 keep_matrix=True,
                 num_cores=num_cores,
                 **kwargs,
@@ -378,8 +408,12 @@ class PublicPathFinder:
             self.broken_mode_paths['broken_modes'] = self.broken_mode_paths['broken_' + mode_column].apply(set)
 
         self.paths = pd.concat([self.best_paths, self.broken_mode_paths, self.broken_route_paths])
-        self.paths['path'] = [tuple(p) for p in self.paths['path']]
         self.paths.loc[self.paths['origin'] == self.paths['destination'], ['gtime']] = 0.0
+        if vertex_index is not None:
+            if drop_duplicates:
+                self.path = drop_duplicate_paths(self.paths)
 
-        if drop_duplicates:
-            self.paths.drop_duplicates(subset=['path'], inplace=True)
+        else:
+            self.paths['path'] = [tuple(p) for p in self.paths['path']]
+            if drop_duplicates:
+                self.paths.drop_duplicates(subset=['path'], inplace=True)

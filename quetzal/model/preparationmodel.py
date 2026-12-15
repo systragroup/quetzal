@@ -875,6 +875,41 @@ class PreparationModel(model.Model, cubemodel.cubeModel):
         if remove_duplicated_links_per_trips:
             self.links['road_link_list'] = remove_duplicated_links(self.links, by)
 
+    def preparation_analysis_pt_vertices(self, walk_on_road=False):
+        """build a unique int index for every vertices for the pt_pathfinder and pt_los analysis.
+
+        Parameters
+        ----------
+        walk_on_road : bool, optional, default False
+                        if walk on road: add road_node to the vertices
+
+        Builds
+        ----------
+        self.pt_vertices : pd.Dataframe qith columns
+                        'index': unique int index
+                        'vertex': model dataframe index
+                        'source': model dataframe (zones | nodes | links | road_nodes)
+                        'type': vertex type for analysis_pt_los (centroid | node | link)
+        self.index_vertex: dict[int, str]
+                        dict from new int indexes to original frame indexes
+        self.vertex_index: dict[str, int]
+                        reversed of index_vertex
+        """
+
+        zones = pd.DataFrame({'vertex': self.zones.index, 'source': 'zones', 'type': 'centroid'})
+        nodes = pd.DataFrame({'vertex': self.nodes.index, 'source': 'nodes', 'type': 'node'})
+        links = pd.DataFrame({'vertex': self.links.index, 'source': 'links', 'type': 'link'})
+        rnodes = pd.DataFrame()
+        if walk_on_road:
+            rnodes = pd.DataFrame({'vertex': self.road_nodes.index, 'source': 'road_nodes', 'type': 'node'})
+        vertices_df = pd.concat([zones, nodes, rnodes, links], ignore_index=True)
+        vertices_df = vertices_df.drop_duplicates(subset=['vertex']).reset_index(drop=True)
+        vertices_df.index.name = 'index'
+
+        self.pt_vertices = vertices_df
+        self.index_vertex: dict[int, str] = vertices_df['vertex'].to_dict()  # type: ignore
+        self.vertex_index: dict[str, int] = {v: k for k, v in self.index_vertex.items()}
+
     @track_args
     def preparation_logit(
         self,

@@ -126,13 +126,9 @@ def analysis_path(path, vertex_type):
 def path_analysis_od_matrix(
     od_matrix,
     links,
-    vertex,
+    vertex_type,
     agg={'link_path': ['time', 'length']},
 ):
-    vertex_type: dict[str, str] = {}
-    for vtype, vset in vertex.items():
-        for v in vset:
-            vertex_type[v] = vtype
     link_dict = links.to_dict()
 
     analysis_path_list = [analysis_path(p, vertex_type) for p in tqdm(list(od_matrix['path']), desc='path_analysis')]
@@ -173,8 +169,6 @@ def fast_analysis_path(flat_paths, offsets, vertex_type_lut, to_skip: list[str] 
     prev_is_link[np.where(from_vtypes == 2)] = True  # from link
     prev_is_node[np.where(from_vtypes == 1)] = True  # from node
 
-    prev_is_zone = np.zeros_like(nodes, dtype=np.bool)
-    prev_is_zone[np.where(from_vtypes == 0)] = True
     # dict with all paths to add to the los
     los = {}
     if 'boardings' not in to_skip:
@@ -207,14 +201,11 @@ def fast_analysis_path(flat_paths, offsets, vertex_type_lut, to_skip: list[str] 
 
 
 def fast_path_analysis_od_matrix(
-    los: pd.DataFrame, vertex_index: dict[str, int], vertex: dict[int, set[str]], to_skip=[]
+    los: pd.DataFrame, vertex_index: dict[str, int], vertex_type: dict[int, int], to_skip=[]
 ):
-
-    vertex_type_lut = np.zeros(len(vertex_index), dtype=np.int8)
-    for vtype, vset in vertex.items():
-        for v in vset:
-            vertex_type_lut[vertex_index[v]] = vtype
-
+    vertex_type_lut = np.zeros(len(vertex_type), dtype=np.int8)
+    for i, vtype in vertex_type.items():
+        vertex_type_lut[i] = vtype
     if '_path' not in los.columns:  # reindex path
         flat_paths, offsets = flatten_jagged_array(los['path'].to_numpy(), vertex_index)
         los['_path'] = unflatten_array(flat_paths, offsets)
@@ -256,7 +247,7 @@ def analysis_pt_time(
         d = links['boarding_time'].to_dict()
         _boarding_time = pt_los['boarding_links'].apply(lambda ls: sum([d[t] for t in ls]))
     else:
-        assert boarding_time, 'boarding_time should be specified if its not in links.columns'
+        assert boarding_time is not None, 'boarding_time should be specified if its not in links.columns'
         _boarding_time = pt_los['boarding_links'].apply(lambda t: len(t) * boarding_time)
 
     return {
@@ -369,7 +360,7 @@ def economic_series(od_stack, lines, period_length=1):
     return df
 
 
-def remap_paths(paths: pd.Series, index_vertex: dict):
+def remap_paths(paths: pd.Series, index_vertex: dict[int, str]):
     return remap_jagged_array(paths.to_numpy(), index_vertex)
 
 
