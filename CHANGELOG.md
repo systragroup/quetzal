@@ -1,3 +1,15 @@
+## [3.13.2] (2026-12-17)
+## Optimization
+  * new to_zippedparquet and read_zippedparquet methods. (both 6x faster)
+    * it's parallelize by default. will default to zippedpickle for object and dataframe columns that cannot be exported to parquet.
+    * los.parquet and los.zippedpickle merge on read in a single dataframe. columns order will change in this case.
+## Changes
+    * road_pathfinder num_cores default to os.cpu_count() instead of 1
+    * pt_pathfinder num_cores default to os.cpu_count() instead of 1
+
+## bug fixes
+    * fix a regression in parallel_call pipe method
+
 ## [3.13.2] (2026-12-15)
 ## Optimization
  * Faster pt pathfinder  (3x faster): 
