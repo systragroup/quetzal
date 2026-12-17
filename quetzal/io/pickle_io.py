@@ -98,16 +98,21 @@ def read_zippedpickle(folder, key):
         return pickle.loads(bigbuffer)
 
 
-def read_parquet(folder: str, key: str, parquet_keys: list[str], pickle_keys: list[str]):
+def read_parquet(folder: str, key: str):
     df = None
-    if key in parquet_keys:
+    try:
         df = pd.read_parquet(f'{folder}/{key}.parquet')
-    if key not in pickle_keys:
+    except FileNotFoundError:
+        pass
+    try:
+        pickle_data = read_zippedpickle(folder, key)
+    except FileNotFoundError:
+        # no pickle. we return parquet dataframe
         return df
-    pickle_data = read_zippedpickle(folder, key)
+    # merge parquet df to pickle df. This ensure we keep geoDataframe (parquet is only pandas)
     if df is not None:
-        # merge parquet df to pickle df. This ensure we keep geoDataframe (parquet is only pandas)
         order = [*df.columns, *pickle_data.columns]
         pickle_data[df.columns] = df
         pickle_data = pickle_data[order]
+    # return pickle data or pickle df merge with parquet df
     return pickle_data

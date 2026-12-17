@@ -376,9 +376,10 @@ class Model(IntegrityModel):
 
     def read_zippedparquet(self, folder, omitted_attributes=(), only_attributes=None, max_workers=None):
         files = list_dir(folder)
-        pickle_keys = [file.split('.zippedpickle')[0] for file in files if '.zippedpickle' in file]
-        parquet_keys = [file.split('.parquet')[0] for file in files if '.parquet' in file]
-        keys = sorted({*pickle_keys, *parquet_keys})
+        _pickle_keys = [file.split('.zippedpickle')[0] for file in files if '.zippedpickle' in file]
+        _parquet_keys = [file.split('.parquet')[0] for file in files if '.parquet' in file]
+        keys = sorted({*_pickle_keys, *_parquet_keys})
+        # filter keys
         if len(omitted_attributes) > 0:
             keys = [key for key in keys if key not in omitted_attributes]
         if only_attributes is not None:
@@ -386,12 +387,12 @@ class Model(IntegrityModel):
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             futures = {}
             for key in keys:
-                task = executor.submit(pickle_io.read_parquet, folder, key, parquet_keys, pickle_keys)
+                task = executor.submit(pickle_io.read_parquet, folder, key)
                 futures[task] = key
             finished_iterator = tqdm(as_completed(futures), total=len(futures))
             for future in finished_iterator:
                 key = futures[future]
-                finished_iterator.desc = key  # exeport function return filename
+                finished_iterator.desc = key
                 self.__setattr__(key, future.result())
 
     def read_zippedpickles(self, folder, omitted_attributes=(), only_attributes=None):
