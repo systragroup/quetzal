@@ -38,6 +38,11 @@ def read_zippedpickles(folder, *args, **kwarg):
     return m
 
 
+def read_zippedparquet(folder, *args, **kwarg):
+    m = StepModel(zippedparquet_folder=folder, *args, **kwarg)
+    return m
+
+
 class StepModel(
     plotmodel.PlotModel,
     analysismodel.AnalysisModel,

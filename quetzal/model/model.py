@@ -170,6 +170,7 @@ class Model(IntegrityModel):
         hdf_database=None,
         zip_database=None,
         zippedpickles_folder=None,
+        zippedparquet_folder=None,
         omitted_attributes=(),
         only_attributes=None,
         *args,
@@ -199,6 +200,10 @@ class Model(IntegrityModel):
         elif zippedpickles_folder:
             self.read_zippedpickles(
                 zippedpickles_folder, omitted_attributes=omitted_attributes, only_attributes=only_attributes, **kwargs
+            )
+        elif zippedparquet_folder:
+            self.read_zippedparquet(
+                zippedparquet_folder, omitted_attributes=omitted_attributes, only_attributes=only_attributes, **kwargs
             )
 
         self.debug = True
