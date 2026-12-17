@@ -1,4 +1,5 @@
 import numpy as np
+import os
 import pandas as pd
 import geopandas as gpd
 from typing import Literal
@@ -190,7 +191,7 @@ class TransportModel(optimalmodel.OptimalModel, parkridemodel.ParkRideModel):
         od_set: dict | None = None,
         tracker_plugin: LinksTracker = LinksTracker(),
         turn_penalties: dict[str, list[str]] | None = None,
-        num_cores: int = 1,
+        num_cores: int | None = None,
         return_car_los=True,
         assign_on_connectors=False,
         **kwargs,
@@ -234,8 +235,8 @@ class TransportModel(optimalmodel.OptimalModel, parkridemodel.ParkRideModel):
             ex: {'rlink_0', ['rlink_4']}
 
 
-        num_cores : integer, optional, default 1
-            for parallelization
+        num_cores : integer, optional, default None
+            for parallelization. uses all threads if None (cpu.count())
 
         tracker_plugin: LinksTracker() optional
             track OD using a selected links
@@ -267,7 +268,7 @@ class TransportModel(optimalmodel.OptimalModel, parkridemodel.ParkRideModel):
 
         """
         # deprecation
-        method = method.lower()
+        method = method.lower()  # type: ignore
         if 'all_or_nothing' in kwargs:
             kwargs.pop('all_or_nothing', None)
             method = 'aon'
@@ -279,12 +280,14 @@ class TransportModel(optimalmodel.OptimalModel, parkridemodel.ParkRideModel):
         if method not in ['msa', 'fw', 'bfw', 'aon']:
             print(method, ' not supported. use msa, fw, bfw or aon')
             return
+        num_threads = os.cpu_count() if num_cores is None else num_cores
+        num_threads = num_threads if num_threads is not None else 1
 
         network = init_network(self, method, segments, time_column, access_time)
         volumes = init_volumes(self, od_set)
 
         if method == 'aon':
-            self.car_los = aon_roadpathfinder(network, volumes, time_column, num_cores)
+            self.car_los = aon_roadpathfinder(network, volumes, time_column, num_threads)
             time_dict = network.set_index(['a', 'b'])[time_column].to_dict()
             self.car_los = get_car_los_time(self.car_los, time_dict)
             return
@@ -298,7 +301,7 @@ class TransportModel(optimalmodel.OptimalModel, parkridemodel.ParkRideModel):
                 method=method,
                 time_col=time_column,
                 tracker_plugin=tracker_plugin,
-                num_cores=num_cores,
+                num_cores=num_threads,
                 return_car_los=return_car_los,
                 **kwargs,
             )
@@ -311,7 +314,7 @@ class TransportModel(optimalmodel.OptimalModel, parkridemodel.ParkRideModel):
                 time_col=time_column,
                 tracker_plugin=tracker_plugin,
                 turn_penalties=turn_penalties,
-                num_cores=num_cores,
+                num_cores=num_threads,
                 return_car_los=return_car_los,
                 keep_connectors=assign_on_connectors,
                 **kwargs,
@@ -430,6 +433,7 @@ class TransportModel(optimalmodel.OptimalModel, parkridemodel.ParkRideModel):
         keep_pathfinder: bool = False,
         force: bool = False,
         path_analysis: bool = True,
+        num_cores: int | None = None,
         **kwargs,
     ):
         """Performs public transport pathfinder.
@@ -489,14 +493,20 @@ class TransportModel(optimalmodel.OptimalModel, parkridemodel.ParkRideModel):
         path_analysis : bool, optional, default True
             Performs paths analysis, adds columns 'all_walk' and 'ntransfers' to the output pt_los
 
+        num_cores : integer, optional, default None
+            for parallelization. uses all threads if None (cpu.count())
         Builds
         ----------
         self.pt_los :
 
         """
+        # deprecations
         if 'speedup' in kwargs:
             kwargs.pop('speedup', None)
             print('speedup arg is deprecated. please remove')
+        num_threads = os.cpu_count() if num_cores is None else num_cores
+        num_threads = num_threads if num_threads is not None else 1
+
         sets = ['nodes', 'links', 'zones']
         if walk_on_road:
             sets += ['road_nodes', 'road_links']
@@ -513,6 +523,7 @@ class TransportModel(optimalmodel.OptimalModel, parkridemodel.ParkRideModel):
             mode_column=mode_column,
             boarding_time=boarding_time,
             fast=fast,
+            num_cores=num_threads,
             **kwargs,
         )
 
