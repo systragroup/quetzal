@@ -1,5 +1,6 @@
 import importlib
 import pickle
+import ast
 
 import geopandas as gpd
 import pandas as pd
@@ -47,6 +48,14 @@ def to_zippedpickle(frame, filepath, pickle_protocol_level=4, complevel=-1):
 
 def to_parquet(df: pd.DataFrame, filepath: str, complevel=6):
     df.to_parquet(filepath, compression='zstd', compression_level=complevel)
+
+
+def _parse_parquet_columns(col):
+    # tuple columns are encore as string in parquet restore to tuple. "('bus','utility')" => ('bus','utility')
+    try:
+        return ast.literal_eval(col)
+    except (ValueError, SyntaxError):
+        return col
 
 
 def _get_parquet_columns(df):
@@ -102,6 +111,7 @@ def read_parquet(folder: str, key: str):
     df = None
     try:
         df = pd.read_parquet(f'{folder}/{key}.parquet')
+        df.columns = [_parse_parquet_columns(col) for col in df.columns]
     except FileNotFoundError:
         pass
     try:

@@ -1,4 +1,8 @@
-## [3.13.2] (2026-12-17)
+## [3.13.4] (2026-12-17)
+## bug fixes
+  *  read_zippedparquet: tuple columns were converted to string. restore back to tuple on read
+
+## [3.13.3] (2026-12-17)
 ## Optimization
   * new to_zippedparquet and read_zippedparquet methods. (both 6x faster)
     * it's parallelize by default. will default to zippedpickle for object and dataframe columns that cannot be exported to parquet.
