@@ -419,7 +419,7 @@ def process_pipe_executor(function, num_workers=1, parallel_kwargs={}, **kwargs)
     # as the order in wich the Queue results is extract is not in the order it was created.
     # we keep track of the order and assign the result in the correct index of results
     # https://aws.amazon.com/blogs/compute/parallel-processing-in-python-with-aws-lambda/
-    batchs_kwargs_list = [{key: chunk} for key, chunks in parallel_kwargs.items() for chunk in chunks]
+    batchs_kwargs_list = parallel_kwargs_to_worker_kwargs(parallel_kwargs)
     processes = []
     parent_connections = []
     child_connections = []

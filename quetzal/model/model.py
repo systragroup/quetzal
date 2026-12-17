@@ -1,18 +1,18 @@
 import json
 import ntpath
 import os
-import pickle
 import shutil
 import sys
 import uuid
 import zlib
-import zstandard
 from copy import deepcopy
 from functools import wraps
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import geopandas as gpd
 import pandas as pd
 from quetzal.io import hdf_io
+from quetzal.io import pickle_io
 from quetzal.model.integritymodel import IntegrityModel
 from shapely.geometry import Point
 from syspy.syspy_utils.data_visualization import add_basemap, add_north, add_raster, add_scalebar
@@ -37,15 +37,14 @@ def list_dir(folder):
         return os.listdir(folder)
 
 
-def get_file(folder, key):
-    filname = '%s/%s.zippedpickle' % (folder, key)
-    if folder.startswith('s3://'):
-        import s3fs
-
-        s3 = s3fs.S3FileSystem()
-        return s3.open(filname, 'rb')
-    else:
-        return open(filname, 'rb')
+def get_folder_size(folder):
+    # return MB
+    total_size = sum(
+        os.path.getsize(os.path.join(dirpath, filename))
+        for dirpath, _, filenames in os.walk(folder)
+        for filename in filenames
+    )
+    return total_size / (1024 * 1024)  # Convert bytes to MB
 
 
 def log(text, debug=False):
@@ -171,6 +170,7 @@ class Model(IntegrityModel):
         hdf_database=None,
         zip_database=None,
         zippedpickles_folder=None,
+        zippedparquet_folder=None,
         omitted_attributes=(),
         only_attributes=None,
         *args,
@@ -200,6 +200,10 @@ class Model(IntegrityModel):
         elif zippedpickles_folder:
             self.read_zippedpickles(
                 zippedpickles_folder, omitted_attributes=omitted_attributes, only_attributes=only_attributes, **kwargs
+            )
+        elif zippedparquet_folder:
+            self.read_zippedparquet(
+                zippedparquet_folder, omitted_attributes=omitted_attributes, only_attributes=only_attributes, **kwargs
             )
 
         self.debug = True
@@ -239,7 +243,7 @@ class Model(IntegrityModel):
     ):
         gdf = gpd.GeoDataFrame(self.__dict__[attribute])
         if self.epsg != 3857 and basemap_url is not None:
-            gdf.crs = {'init': 'epsg:{}'.format(self.epsg)}
+            gdf.crs = {'init': f'epsg:{self.epsg}'}
             gdf = gdf.to_crs(epsg=3857)
 
         plot = gdf.plot(*args, **kwargs)
@@ -263,7 +267,7 @@ class Model(IntegrityModel):
             fig.savefig(fname, bbox_inches='tight')
         return plot
 
-    def split_attribute(self, attr, by=None, nchunks=None, drop=True):
+    def split_attribute(self, attr: str, by=None, nchunks=None, drop=True):
         # attr = pt_los
         # split self.pt_los in several attributes self.pt_los_1, self.pt_los_2 etc
         if by is not None:
@@ -282,7 +286,7 @@ class Model(IntegrityModel):
             for i in range(nchunks):
                 self.__setattr__('%s_%s' % (attr, str(i)), pool.iloc[i * chunk_size : (i + 1) * chunk_size])
 
-    def merge_attribute(self, attr, keys=None):
+    def merge_attribute(self, attr: str, keys=None):
         # attr = pt_los
         # merge several attributes self.pt_los_1, self.pt_los_2 etc in self.pt_los
         if keys is None:
@@ -296,7 +300,7 @@ class Model(IntegrityModel):
     def to_zippedpickles(
         self,
         folder,
-        omitted_attributes=(),
+        omitted_attributes=[],
         only_attributes=None,
         complevel=6,
         remove_first=True,
@@ -322,11 +326,79 @@ class Model(IntegrityModel):
                 continue
             if only_attributes is not None and key not in only_attributes:
                 continue
-            hdf_io.to_zippedpickle(value, '%s/%s.zippedpickle' % (folder, key), complevel=complevel)
+            pickle_io.to_zippedpickle(value, '%s/%s.zippedpickle' % (folder, key), complevel=complevel)
         if return_size:
-            size = hdf_io.get_folder_size(folder)
+            size = get_folder_size(folder)
             print(f'{size:.2f} MB')
             return size
+
+    def to_zippedparquet(
+        self,
+        folder,
+        omitted_attributes=[],
+        only_attributes=None,
+        complevel=6,
+        remove_first=True,
+        return_size=False,
+        max_workers=None,
+        **kwargs,
+    ):
+        """
+        folder (string): folder name
+        omitted_attributes (list): list of attributes not to export
+        only_attributes (string) optioal: only attribute to export
+        complevel (int): 1 (fastest) to 20 (slowest). default: 6
+        return_size (bool): return folder size in MB after compression
+        remove_first (bool): delete folder before exporting.
+        max_workers (int | None): if None will use max cpu (os.cpu_count())
+        """
+
+        if remove_first:
+            shutil.rmtree(folder, ignore_errors=True)
+        os.makedirs(folder, exist_ok=True)
+        iterator = self.__dict__.items()
+        if len(omitted_attributes) > 0:
+            iterator = ((key, attr) for key, attr in iterator if key not in omitted_attributes)
+        if only_attributes is not None:
+            iterator = ((key, attr) for key, attr in iterator if key in only_attributes)
+
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            futures = []
+            for key, value in iterator:
+                filename = os.path.join(folder, key)
+                futures.append(
+                    executor.submit(pickle_io.to_parquet_or_zippedpickle, value, filename, complevel=complevel)
+                )
+            # optional: track progress
+            finished_iterator = tqdm(as_completed(futures), total=len(futures))
+            for future in finished_iterator:
+                finished_iterator.desc = future.result()  # exeport function return filename
+
+        if return_size:
+            size = get_folder_size(folder)
+            print(f'{size:.2f} MB')
+            return size
+
+    def read_zippedparquet(self, folder, omitted_attributes=(), only_attributes=None, max_workers=None):
+        files = list_dir(folder)
+        _pickle_keys = [file.split('.zippedpickle')[0] for file in files if '.zippedpickle' in file]
+        _parquet_keys = [file.split('.parquet')[0] for file in files if '.parquet' in file]
+        keys = sorted({*_pickle_keys, *_parquet_keys})
+        # filter keys
+        if len(omitted_attributes) > 0:
+            keys = [key for key in keys if key not in omitted_attributes]
+        if only_attributes is not None:
+            keys = [key for key in keys if key in only_attributes]
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            futures = {}
+            for key in keys:
+                task = executor.submit(pickle_io.read_parquet, folder, key)
+                futures[task] = key
+            finished_iterator = tqdm(as_completed(futures), total=len(futures))
+            for future in finished_iterator:
+                key = futures[future]
+                finished_iterator.desc = key
+                self.__setattr__(key, future.result())
 
     def read_zippedpickles(self, folder, omitted_attributes=(), only_attributes=None):
         files = list_dir(folder)
@@ -339,16 +411,8 @@ class Model(IntegrityModel):
                 continue
 
             iterator.desc = key
-            with get_file(folder, key) as file:
-                buffer = file.read()
-                try:
-                    decompressor = zstandard.ZstdDecompressor()
-                    bigbuffer = decompressor.decompress(buffer)
-                except Exception:
-                    # error reading using zstd, trying with zlib
-                    bigbuffer = zlib.decompress(buffer)
-
-                self.__setattr__(key, pickle.loads(bigbuffer))
+            data = pickle_io.read_zippedpickle(folder, key)
+            self.__setattr__(key, data)
 
     def read_hdf(self, filepath, omitted_attributes=(), only_attributes=None):
         with pd.HDFStore(filepath) as hdf:
@@ -569,7 +633,7 @@ class Model(IntegrityModel):
                         gdf = gpd.GeoDataFrame(attribute[geojson_columns])
                         geojson = gdf.to_json()
                         crs_json = json.dumps(
-                            {'crs': {'type': 'name', 'properties': {'name': 'EPSG:{e}'.format(e=gdf.crs.to_epsg())}}}
+                            {'crs': {'type': 'name', 'properties': {'name': f'EPSG:{gdf.crs.to_epsg()}'}}}
                         )[1:-1]
                         splitted = geojson.split(',', 1)
                         geojson = splitted[0] + ',' + crs_json + ',' + splitted[1]
@@ -736,14 +800,14 @@ class Model(IntegrityModel):
     def change_epsg(self, epsg, coordinates_unit):
         projected_model = self.copy()
         iterator = tqdm(
-            projected_model.__dict__.items(), desc='Reprojecting model from epsg {} to epsg {}'.format(self.epsg, epsg)
+            projected_model.__dict__.items(), desc=f'Reprojecting model from epsg {self.epsg} to epsg {epsg}'
         )
         failed = []
 
         for key, attribute in iterator:
             if isinstance(attribute, (gpd.GeoDataFrame, gpd.GeoSeries)):
                 try:
-                    attribute.crs = {'init': 'epsg:{}'.format(self.epsg)}
+                    attribute.crs = {'init': f'epsg:{self.epsg}'}
                     attribute = attribute.to_crs(epsg=epsg)
                     projected_model.__setattr__(key, attribute)
                 except RuntimeError:
@@ -754,7 +818,7 @@ class Model(IntegrityModel):
                     try:
                         # print('Converting {}'.format(key))
                         temp = gpd.GeoDataFrame(attribute)
-                        temp.crs = {'init': 'epsg:{}'.format(self.epsg)}
+                        temp.crs = {'init': f'epsg:{self.epsg}'}
                         attribute = pd.DataFrame(temp.to_crs(epsg=epsg))
                         projected_model.__setattr__(key, attribute)
                     except RuntimeError:
@@ -764,7 +828,7 @@ class Model(IntegrityModel):
             elif isinstance(attribute, pd.Series):
                 try:
                     temp = gpd.GeoSeries(attribute)
-                    temp.crs = {'init': 'epsg:{}'.format(self.epsg)}
+                    temp.crs = {'init': f'epsg:{self.epsg}'}
                     attribute = pd.Series(temp.to_crs(epsg=epsg))
                     projected_model.__setattr__(key, attribute)
                 except Exception:
@@ -782,19 +846,11 @@ class Model(IntegrityModel):
         data = []
         # general case
         for attr, value in self.__dict__.items():
-            if isinstance(value, bool):
-                desc = value
-            elif isinstance(value, str):
-                desc = value
-            elif isinstance(value, int):
+            if isinstance(value, bool | str | int):
                 desc = value
             elif isinstance(value, gpd.GeoDataFrame) and value.centroid.equals(gpd.GeoSeries({0: Point(0, 0)})):
                 continue
-            elif isinstance(value, pd.DataFrame) and value.empty:
-                continue
-            elif isinstance(value, list) and len(value) < 4:
-                desc = value
-            elif isinstance(value, dict) and len(value) < 4:
+            elif isinstance(value, list) and len(value) < 4 or isinstance(value, dict) and len(value) < 4:
                 desc = value
             else:
                 try:
